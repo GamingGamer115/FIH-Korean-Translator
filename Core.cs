@@ -1133,6 +1133,7 @@ namespace KoreanTranslatorMod
         private static readonly AutoResetEvent wake = new AutoResetEvent(false);
 
         private static Thread thread;
+        private static readonly CancellationTokenSource stop = new CancellationTokenSource();
         private static HttpClient http;
         private static int failures;
         private static int pauseStage;
@@ -1162,9 +1163,16 @@ namespace KoreanTranslatorMod
             thread.Start();
         }
 
+        internal static void Stop()
+        {
+            stop.Cancel();
+            wake.Set();
+            http?.Dispose();
+        }
+
         internal static void Request(string template)
         {
-            if (thread == null || !Available || queue.Count > 200) return;
+            if (stop.IsCancellationRequested || thread == null || !Available || queue.Count > 200) return;
 
             lock (inflight)
             {
@@ -1176,7 +1184,7 @@ namespace KoreanTranslatorMod
 
         private static void Loop()
         {
-            while (true)
+            while (!stop.IsCancellationRequested)
             {
                 // Do not drain and discard queued translations during a cooldown. Let
                 // the cooldown expire, then resume work at a deliberately conservative rate.
@@ -1185,7 +1193,7 @@ namespace KoreanTranslatorMod
                 if (now < paused)
                 {
                     int waitMs = (int)Math.Max(100L, Math.Min(1000L, paused - now));
-                    Thread.Sleep(waitMs);
+                    stop.Token.WaitHandle.WaitOne(waitMs);
                     continue;
                 }
 
@@ -1197,7 +1205,7 @@ namespace KoreanTranslatorMod
                 }
 
                 Process(template);
-                Thread.Sleep(750); // reduce the chance of triggering HTTP 429 rate limits
+                stop.Token.WaitHandle.WaitOne(750); // reduce the chance of triggering HTTP 429 rate limits
             }
         }
 
@@ -1208,6 +1216,7 @@ namespace KoreanTranslatorMod
                 if (Environment.TickCount64 < Interlocked.Read(ref pausedUntil)) return; // retried by later scans
 
                 string ko = Fetch(template);
+                if (stop.IsCancellationRequested) return;
                 if (string.IsNullOrWhiteSpace(ko)) { Failed("empty response"); return; }
                 failures = 0;
                 pauseStage = 0;
@@ -1222,7 +1231,7 @@ namespace KoreanTranslatorMod
 
                 TextEngine.StoreAuto(template, ko);
             }
-            catch (Exception e) { Failed(e.Message); }
+            catch (Exception e) { if (!stop.IsCancellationRequested) Failed(e.Message); }
             finally
             {
                 lock (inflight) inflight.Remove(template);
@@ -1246,7 +1255,7 @@ namespace KoreanTranslatorMod
         private static string Fetch(string text)
         {
             string url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q=" + Uri.EscapeDataString(text);
-            string json = http.GetStringAsync(url).GetAwaiter().GetResult();
+            string json = http.GetStringAsync(url, stop.Token).GetAwaiter().GetResult();
             return ParseGoogle(json);
         }
 

@@ -25,6 +25,8 @@ namespace KoreanTranslatorMod
         public const string PluginVersion = "1.2.1";
 
         internal static ManualLogSource Logger;
+        private TranslatorBehaviour behaviour;
+        private Harmony harmony;
 
         internal static ConfigEntry<bool> Enabled, Online, LogUntranslated, TranslateMixedText;
         internal static ConfigEntry<int> OnlineMinWords;
@@ -94,7 +96,7 @@ namespace KoreanTranslatorMod
             try
             {
                 ClassInjector.RegisterTypeInIl2Cpp<TranslatorBehaviour>();
-                AddComponent<TranslatorBehaviour>();
+                behaviour = AddComponent<TranslatorBehaviour>();
             }
             catch (Exception e)
             {
@@ -103,7 +105,7 @@ namespace KoreanTranslatorMod
             }
 
             // Each hook is patched on its own: if one fails, the periodic scan still translates text.
-            var harmony = new Harmony(PluginGuid);
+            harmony = new Harmony(PluginGuid);
             PatchOne(harmony, typeof(TextSetterPatch));
 
             // The TMP_Text.SetText overload hooks of version 1.0.0 recursed through IL2CPP and overflowed
@@ -113,6 +115,24 @@ namespace KoreanTranslatorMod
             Logger.LogInfo($"{PluginName} {PluginVersion} loaded. " +
                            $"{TextEngine.DictionarySize} dictionary entries, {TextEngine.AutoCacheSize} cached translations. " +
                            $"Ctrl+{ToggleKey.Value} toggles it.");
+        }
+
+        public override bool Unload()
+        {
+            if (behaviour != null)
+            {
+                behaviour.enabled = false;
+                UnityEngine.Object.Destroy(behaviour);
+                behaviour = null;
+            }
+
+            harmony?.UnpatchSelf();
+            harmony = null;
+            Settings.Enabled = false;
+            OnlineWorker.Stop();
+            Glue.RestoreAll();
+            KoreanFont.RemoveFallback();
+            return true;
         }
 
         private static void LogInfoText(string s) { Logger.LogInfo(s); }
@@ -856,6 +876,15 @@ namespace KoreanTranslatorMod
         // time-limited steps after startup instead, so they are ready before the text shows up.
 
         private static TMP_FontAsset fontAsset;
+
+        internal static void RemoveFallback()
+        {
+            if (fontAsset == null) return;
+            TMP_Settings.fallbackFontAssets?.Remove(fontAsset);
+            UnityEngine.Object.Destroy(fontAsset);
+            fontAsset = null;
+            Done = false;
+        }
         private static string prewarmChars;
         private static int prewarmIndex;
         private static bool prewarmDisabled;
