@@ -22,7 +22,7 @@ namespace KoreanTranslatorMod
     {
         public const string PluginGuid = "local.fih.koreantranslator";
         public const string PluginName = "Korean Translator";
-        public const string PluginVersion = "1.2.1";
+        public const string PluginVersion = "1.2.2";
 
         internal static ManualLogSource Logger;
         private TranslatorBehaviour behaviour;

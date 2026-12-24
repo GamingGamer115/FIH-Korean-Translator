@@ -1133,7 +1133,7 @@ namespace KoreanTranslatorMod
         private static readonly AutoResetEvent wake = new AutoResetEvent(false);
 
         private static Thread thread;
-        private static readonly CancellationTokenSource stop = new CancellationTokenSource();
+        private static CancellationTokenSource stop = new CancellationTokenSource();
         private static HttpClient http;
         private static int failures;
         private static int pauseStage;
@@ -1155,6 +1155,7 @@ namespace KoreanTranslatorMod
         {
             if (thread != null) return;
 
+            stop = new CancellationTokenSource();
             http = new HttpClient();
             http.Timeout = TimeSpan.FromSeconds(10);
             http.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0");
@@ -1165,9 +1166,15 @@ namespace KoreanTranslatorMod
 
         internal static void Stop()
         {
-            stop.Cancel();
+            stop?.Cancel();
             wake.Set();
             http?.Dispose();
+            http = null;
+            if (thread != null)
+            {
+                thread.Join(500);
+                thread = null;
+            }
         }
 
         internal static void Request(string template)
